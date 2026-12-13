@@ -74,8 +74,10 @@ if size != image.size:
     st.info("The working image was resized for performance. Disable the size limit to preserve original pixels when supported.")
 
 # The only synthetic example is clearly labeled, and is optional.
+demo_line = False
 if task=="Selective Color Removal" and source=="Sample image":
-    if st.checkbox("Add a demo yellow line to the sample", value=True):
+    demo_line = st.checkbox("Add a demo yellow line to the sample", value=True)
+    if demo_line:
         img = img.copy()
         img[max(0,h//2-2):min(h,h//2+3),w//4:max(w//4+1,3*w//4)] = [255,255,0]
 p = {}
@@ -101,8 +103,10 @@ with st.container(border=True):
         p["color"] = a.selectbox("Target color",["Yellow","Red","Green","Blue","Cyan","Magenta"])
         p["high"] = b.slider("High channel threshold",0,255,180)
         p["low"] = c.slider("Low channel threshold",0,255,100)
-        p["xrange"] = st.slider("Horizontal region (%)",0,100,(0,100))
-        p["yrange"] = st.slider("Vertical region (%)",0,100,(0,100))
+        demo_x = (int(100*(w//4)/w), min(100, int(np.ceil(100*max(w//4+1,3*w//4)/w))))
+        demo_y = (int(100*max(0,h//2-2)/h), min(100,int(np.ceil(100*min(h,h//2+3)/h))))
+        p["xrange"] = st.slider("Horizontal region (%)",0,100,demo_x if demo_line else (0,100),key="roi_x_"+str(demo_line))
+        p["yrange"] = st.slider("Vertical region (%)",0,100,demo_y if demo_line else (0,100),key="roi_y_"+str(demo_line))
         st.caption("Only matching pixels inside this region are filled from their neighbors. The original hidden detail cannot be recovered exactly.")
     elif task=="Histogram Enhancement":
         p["operation"] = a.selectbox("Method",["Stretching","Equalization","Both"],index=2)
@@ -154,7 +158,15 @@ def png_bytes(array):
 for label,output in outputs.items():
     with st.container(border=True):
         left,right = st.columns(2)
-        left.image(reference,caption="Before",use_container_width=True)
+        before = reference
+        before_label = "Before"
+        if task=="Noise Reduction + SNR" and label.endswith(" filtered"):
+            before = outputs.get("Noisy input", outputs.get("Filter input"))
+            before_label = "Filter input"
+        elif task=="Blur & Sharpening" and label!="Gaussian blur":
+            before = outputs["Gaussian blur"]
+            before_label = "Blurred input"
+        left.image(before,caption=before_label,use_container_width=True)
         right.image(output,caption=label,use_container_width=True)
         right.download_button("Download "+label,png_bytes(output),
                               file_name=label.lower().replace(" ","_")+".png",mime="image/png",key="download_"+label)
