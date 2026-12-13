@@ -17,6 +17,7 @@ LABS = {
     "Lab 3 · Histogram Enhancement": ["Histogram Enhancement"],
     "Lab 4 · Filtering & Sharpening": ["Noise Reduction + SNR", "Blur & Sharpening"],
     "Lab 5 · Edge Detection": ["Edge Detection"],
+    "Lab 6 · Restoration & Segmentation": ["Image Restoration & Segmentation"],
 }
 SAMPLES = {
     "RGB Channel Separation": "poppies_rgb_grayscale.jpg",
@@ -28,10 +29,11 @@ SAMPLES = {
     "Noise Reduction + SNR": "museum_clean.jpg",
     "Blur & Sharpening": "museum_clean.jpg",
     "Edge Detection": "blue_cast_compass.jpg",
+    "Image Restoration & Segmentation": "restoration_degraded.png",
 }
 st.set_page_config(page_title="Image Processing Studio", page_icon="🖼️", layout="wide")
 st.title("Image Processing Studio")
-st.caption("From-scratch algorithms · 5 labs · 9 tasks")
+st.caption("From-scratch algorithms · 6 labs · 10 tasks")
 st.sidebar.header("Workspace")
 lab = st.sidebar.radio("Lab", list(LABS))
 task = st.sidebar.selectbox("Task", LABS[lab], key="task_"+lab)
@@ -128,6 +130,14 @@ with st.container(border=True):
         p["low"] = b.slider("Canny low threshold",1,500,50)
         p["high"] = c.slider("Canny high threshold",2,1000,150)
         p["intermediate"] = st.checkbox("Show intermediate Canny stages")
+    elif task=="Image Restoration & Segmentation":
+        p["opening"] = a.select_slider("Opening kernel size", options=[1,3,5,7,9,11],value=3)
+        p["closing"] = b.select_slider("Closing kernel size", options=[1,3,5,7,9,11,13,15],value=7)
+        method = c.selectbox("Segmentation method",["Otsu (automatic)","Manual threshold"])
+        p["threshold"] = st.slider("Manual threshold",0,255,127) if method=="Manual threshold" else None
+        p["dark"] = st.selectbox("Foreground polarity",["Bright objects","Dark objects"])=="Dark objects"
+        p["intermediate"] = st.checkbox("Show opening stage",value=True)
+        st.caption("Opening removes foreground specks; closing fills small holes. Kernel size 1 skips that operation. Segmentation uses the restored grayscale image. Results depend on the image and selected settings.")
     run = st.button("Apply processing", type="primary", use_container_width=True)
 
 # Keep results only for the exact image, task and parameter values.
@@ -166,6 +176,9 @@ for label,output in outputs.items():
         elif task=="Blur & Sharpening" and label!="Gaussian blur":
             before = outputs["Gaussian blur"]
             before_label = "Blurred input"
+        elif task=="Image Restoration & Segmentation" and label in ("Segmentation mask","Extracted objects"):
+            before = outputs["Restored image"]
+            before_label = "Restored input"
         left.image(before,caption=before_label,use_container_width=True)
         right.image(output,caption=label,use_container_width=True)
         right.download_button("Download "+label,png_bytes(output),

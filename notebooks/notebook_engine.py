@@ -17,9 +17,10 @@ SPECS = {
     3: ("Lab_03_Histogram_Enhancement.ipynb", ("to_gray", "byte", "histogram", "stretch", "equalize", "change_Y")),
     4: ("Lab_04_Filtering_Sharpening.ipynb", ("to_gray", "byte", "filter3", "median3", "snr")),
     5: ("Lab_05_Edge_Detection.ipynb", ("to_gray", "byte", "filter3", "normalize", "thin_edges", "hysteresis")),
+    6: ("Lab_06_Image_Restoration_Segmentation.ipynb", ("to_gray", "morphology", "restore_image", "otsu", "count_components", "segment_image")),
 }
 
-@lru_cache(maxsize=5)
+@lru_cache(maxsize=6)
 def notebook_functions(lab):
     name, wanted = SPECS[lab]
     book = json.loads((ROOT / name).read_text(encoding="utf-8"))
@@ -41,7 +42,7 @@ TASKS = {
     "Arithmetic Operations": 2, "Negative / Solarization": 2,
     "Selective Color Removal": 2, "Histogram Enhancement": 3,
     "Noise Reduction + SNR": 4, "Blur & Sharpening": 4,
-    "Edge Detection": 5,
+    "Edge Detection": 5, "Image Restoration & Segmentation": 6,
 }
 G = np.array([[1,2,1],[2,4,2],[1,2,1]], dtype=float)/16
 L = np.array([[0,-1,0],[-1,4,-1],[0,-1,0]])
@@ -201,4 +202,19 @@ def apply(task, img, p):
                 images["Canny gradient"] = norm(mag)
                 images["Canny NMS"] = norm(thin)
             images["Canny"] = f["hysteresis"](thin,p["low"],p["high"])
+    elif task == "Image Restoration & Segmentation":
+        reference = f["to_gray"](img)
+        dark = p.get("dark", False)
+        working = 255-reference if dark else reference
+        opened, restored = f["restore_image"](working,p["opening"],p["closing"])
+        if dark:
+            opened, restored = 255-opened, 255-restored
+        mask, objects, threshold, count = f["segment_image"](restored,p.get("threshold"),dark)
+        if p.get("intermediate", False):
+            images["Opening"] = opened
+        images["Restored image"] = restored
+        images["Segmentation mask"] = mask
+        images["Extracted objects"] = objects
+        metrics["Threshold"] = int(threshold)
+        metrics["Foreground components (8-connected)"] = count
     return reference, images, metrics, histogram_flag
