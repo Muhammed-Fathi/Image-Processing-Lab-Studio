@@ -1,16 +1,17 @@
-# Local study GUI
+# Image Processing Studio — interactive GUI
 
-This is a separate Streamlit study interface. It reads the five original notebooks and runs only the selected notebook in a fresh Jupyter kernel, from the notebooks directory. It displays each cell's real outputs, including matplotlib figures and text, and a line-by-line Egyptian Arabic explanation for every nonblank source line. The explanation is checked against the exact source before display. No image algorithm is copied into the GUI. Execution errors are shown, not hidden. Outputs remain in browser session memory until cleared; download an executed notebook if you want to save its results. Original notebooks and app.py are unchanged.
+English-only local interface for all five from-scratch notebooks and nine tasks. Upload an image or select an existing sample, configure the operation, click Apply processing, compare before/after and download PNG results. No code or Arabic explanation is displayed. The old notebook-viewer interface and its explanation file are removed.
 
-From the existing repository root in Windows CMD:
+The GUI uses the original checked-in notebook function definitions via notebook_engine.py (without running notebook presentation cells). Small adapters use the same inline formulas for channel splitting, arithmetic, noise, kernels and masks. The five notebooks and main Streamlit app are unchanged. Image resizing, when enabled, is input preparation only. The algorithms do not use OpenCV processing functions. Lab 4 and Lab 5 operate on grayscale as in the notebooks. Selective color removal preserves pixels outside the mask exactly on the working image; reconstruction of covered pixels is approximate. When an uploaded image is already noisy, choose Noise = None to filter it without injecting additional noise; no reference SNR is claimed.
+
+Windows CMD, existing repository root:
 
 ```bat
-py -3.11 -m venv .venv-study
+if not exist ".venv-study\Scripts\python.exe" py -3.11 -m venv .venv-study
 .venv-study\Scripts\python.exe -m pip install -r notebooks\gui-requirements.txt
-.venv-study\Scripts\python.exe -m ipykernel install --sys-prefix --name image-lab-study
 .venv-study\Scripts\python.exe -m streamlit run notebooks\study_gui.py --server.address 127.0.0.1 --server.port 8502
 ```
 
-If .venv-study already exists, skip its creation. Open http://127.0.0.1:8502 if the browser does not open automatically. Press Ctrl+C in CMD to stop the server. The GUI is local-only; do not expose it to untrusted users because it executes repository notebooks. Each run starts from a fresh kernel. Select a lab, press Run notebook, and expand the line-by-line explanations or choose Explanation only. The existing run_all.py remains available to execute all five notebooks.
+Open http://localhost:8502. Stop with Ctrl+C. No ipykernel registration is required for this GUI. For notebook execution separately, use run_all.py as before.
 
-Validation: notes match each nonblank source line of the five notebooks at the original study commit. Full GUI and image execution need the local Python environment and repository assets.
+Testing: run `.venv-study\Scripts\python.exe notebooks\test_gui_engine.py` for synthetic algorithm smoke tests, then exercise the UI with a real upload. The GUI runs locally and should not be exposed to untrusted users.

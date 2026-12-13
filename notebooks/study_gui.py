@@ -1,126 +1,174 @@
-"""Local study GUI: execute and explain the real notebooks; no copied algorithms."""
-import base64
+"""English-only interactive image processing GUI (local Streamlit app)."""
 import hashlib
-import json
+import io
 from pathlib import Path
 
-import nbformat
-from nbclient import NotebookClient
-from nbclient.exceptions import CellExecutionError
+import matplotlib.pyplot as plt
+import numpy as np
+from PIL import Image, ImageOps
 import streamlit as st
+from notebook_engine import apply, notebook_functions
 
 ROOT = Path(__file__).resolve().parent
+ASSETS = ROOT.parent / "assets" / "samples"
 LABS = {
-    "Lab 1 — RGB & Grayscale": "Lab_01_Image_Fundamentals.ipynb",
-    "Lab 2 — Pixel Operations & Color Removal": "Lab_02_Pixel_Operations.ipynb",
-    "Lab 3 — Histogram Enhancement": "Lab_03_Histogram_Enhancement.ipynb",
-    "Lab 4 — Filtering, SNR & Sharpening": "Lab_04_Filtering_Sharpening.ipynb",
-    "Lab 5 — Edge Detection": "Lab_05_Edge_Detection.ipynb",
+    "Lab 1 · Image Fundamentals": ["RGB Channel Separation", "Custom Grayscale"],
+    "Lab 2 · Pixel Operations": ["Arithmetic Operations", "Negative / Solarization", "Selective Color Removal"],
+    "Lab 3 · Histogram Enhancement": ["Histogram Enhancement"],
+    "Lab 4 · Filtering & Sharpening": ["Noise Reduction + SNR", "Blur & Sharpening"],
+    "Lab 5 · Edge Detection": ["Edge Detection"],
 }
-KERNEL = "image-lab-study"
-
-st.set_page_config(page_title="Image Processing Study Studio", page_icon="📘", layout="wide")
-st.title("Image Processing — Final Lab Study Studio")
-st.caption("5 notebooks · 9 tasks · From scratch · Local execution")
-st.sidebar.header("Choose a lab")
-label = st.sidebar.radio("Labs", list(LABS))
-filename = LABS[label]
-path = ROOT / filename
-raw = path.read_bytes()
-digest = hashlib.sha256(raw).hexdigest()
-source = nbformat.reads(raw.decode("utf-8"), as_version=4)
-nbformat.validate(source)
-notes = json.loads((ROOT / "line_explanations_ar.json").read_text(encoding="utf-8"))
-if "runs" not in st.session_state:
-    st.session_state.runs = {}
-runs = st.session_state.runs
-st.sidebar.caption("Run the selected notebook from top to bottom in a fresh Python kernel.")
-st.sidebar.caption("The original notebooks and Streamlit project are never overwritten.")
-st.header(label)
-st.write("اختار اللاب، شغّل الكود، وافتح شرح كل خلية سطر بسطر. النتائج من النوتبوك نفسه، مش صور ثابتة.")
-left, right = st.columns(2)
-with left:
-    run = st.button("Run notebook / تشغيل اللاب", type="primary", use_container_width=True)
-with right:
-    if st.button("Clear results / مسح النتائج", use_container_width=True):
-        runs.pop(filename, None)
-if run:
-    nb = nbformat.reads(raw.decode("utf-8"), as_version=4)
-    error = None
-    with st.spinner("Executing notebook cells in a fresh local kernel..."):
-        try:
-            NotebookClient(
-                nb, timeout=300, kernel_name=KERNEL,
-                resources={"metadata": {"path": str(ROOT)}},
-            ).execute()
-        except CellExecutionError as exc:
-            error = str(exc)
-        except Exception as exc:
-            error = f"{type(exc).__name__}: {exc}"
-    runs[filename] = {"sha": digest, "nb": nb, "error": error}
-run_result = runs.get(filename)
-if run_result and run_result["sha"] != digest:
-    runs.pop(filename, None)
-    run_result = None
-if run_result:
-    if run_result["error"]:
-        st.error("Execution did not complete. Inspect the error below; previous cell outputs may still appear.")
-        st.code(run_result["error"], language="text")
-    else:
-        st.success("All notebook cells executed successfully.")
-        st.download_button("Download executed notebook", nbformat.writes(run_result["nb"]),
-                           file_name=filename, mime="application/x-ipynb+json")
+SAMPLES = {
+    "RGB Channel Separation": "poppies_rgb_grayscale.jpg",
+    "Custom Grayscale": "poppies_rgb_grayscale.jpg",
+    "Arithmetic Operations": "dark_floral_tones.jpg",
+    "Negative / Solarization": "sunset_solarization.jpg",
+    "Selective Color Removal": "poppies_rgb_grayscale.jpg",
+    "Histogram Enhancement": "rock_low_contrast.png",
+    "Noise Reduction + SNR": "museum_clean.jpg",
+    "Blur & Sharpening": "museum_clean.jpg",
+    "Edge Detection": "blue_cast_compass.jpg",
+}
+st.set_page_config(page_title="Image Processing Studio", page_icon="🖼️", layout="wide")
+st.title("Image Processing Studio")
+st.caption("From-scratch algorithms · 5 labs · 9 tasks")
+st.sidebar.header("Workspace")
+lab = st.sidebar.radio("Lab", list(LABS))
+task = st.sidebar.selectbox("Task", LABS[lab], key="task_"+lab)
+st.sidebar.divider()
+source = st.sidebar.radio("Image source", ["Upload image","Sample image"])
+if source == "Upload image":
+    upload = st.sidebar.file_uploader("Choose an image", type=["png","jpg","jpeg","bmp","webp","tif","tiff"])
+    if upload is None:
+        st.header(task)
+        st.info("Upload an image from the sidebar, or select Sample image to try a built-in example.")
+        st.stop()
+    data = upload.getvalue()
 else:
-    st.info("اضغط Run notebook علشان تظهر الصور والنتائج تحت كل خلية.")
+    samples = sorted(p.name for p in ASSETS.iterdir() if p.suffix.lower() in (".png",".jpg",".jpeg"))
+    preferred = SAMPLES[task]
+    chosen = st.sidebar.selectbox("Sample", samples, index=samples.index(preferred) if preferred in samples else 0,
+                                    key="sample_"+task)
+    data = (ASSETS / chosen).read_bytes()
+try:
+    with Image.open(io.BytesIO(data)) as opened:
+        if opened.width*opened.height > 40_000_000:
+            raise ValueError("Image exceeds 40 megapixels. Please resize before uploading.")
+        image = ImageOps.exif_transpose(opened).convert("RGB")
+except Exception as exc:
+    st.error(f"Could not read image: {exc}")
+    st.stop()
+size = image.size
+limit = st.sidebar.checkbox("Limit processing size to 1000 px (faster)", value=True)
+if limit and max(image.size)>1000:
+    image.thumbnail((1000,1000), Image.Resampling.LANCZOS)
+if not limit and image.width*image.height>4_000_000:
+    st.error("Full-size processing is limited to 4 megapixels. Enable the size limit or upload a smaller image.")
+    st.stop()
+img = np.array(image)
+h,w = img.shape[:2]
+st.sidebar.caption(f"Source: {size[0]} × {size[1]} · Working: {w} × {h}")
+st.header(task)
+st.caption("All results are computed from the current image. No pre-rendered filter outputs.")
+if size != image.size:
+    st.info("The working image was resized for performance. Disable the size limit to preserve original pixels when supported.")
 
-view = st.radio("View", ["Code + explanation + output", "Code only", "Explanation only", "Outputs only"],
-                horizontal=True)
-show_code = view in ("Code + explanation + output", "Code only")
-show_notes = view in ("Code + explanation + output", "Explanation only")
-show_output = view in ("Code + explanation + output", "Outputs only")
-
-def render_outputs(outputs):
-    for out in outputs:
-        if out.output_type == "stream":
-            st.code(out.get("text", ""), language="text")
-        elif out.output_type == "error":
-            st.error(f'{out.get("ename", "")}: {out.get("evalue", "")}')
-        elif out.output_type in ("display_data", "execute_result"):
-            data = out.get("data", {})
-            if "image/png" in data:
-                st.image(base64.b64decode(data["image/png"]))
-            elif "image/jpeg" in data:
-                st.image(base64.b64decode(data["image/jpeg"]))
-            elif "text/plain" in data:
-                st.code(data["text/plain"], language="text")
-
-code_index = 0
-for idx, cell in enumerate(source.cells):
-    if cell.cell_type == "markdown":
-        if view != "Outputs only":
-            st.markdown(cell.source)
-        continue
-    if cell.cell_type != "code":
-        continue
-    st.subheader(f"Code cell {code_index + 1}")
-    if show_code:
-        st.code(cell.source, language="python", line_numbers=True)
-    if show_notes:
-        entries = notes[filename][code_index]
-        current = [(i+1, line) for i, line in enumerate(cell.source.splitlines()) if line.strip()]
-        stored = [(item["line"], item["source"]) for item in entries]
-        if current != stored:
-            st.warning("Notebook source changed; these explanations no longer match the code. Update the notes.")
+# The only synthetic example is clearly labeled, and is optional.
+if task=="Selective Color Removal" and source=="Sample image":
+    if st.checkbox("Add a demo yellow line to the sample", value=True):
+        img = img.copy()
+        img[max(0,h//2-2):min(h,h//2+3),w//4:max(w//4+1,3*w//4)] = [255,255,0]
+p = {}
+with st.container(border=True):
+    st.subheader("Settings")
+    a,b,c = st.columns(3)
+    if task=="RGB Channel Separation":
+        p["x"] = a.number_input("Pixel X", 0, w-1, 0) if w>1 else 0
+        p["y"] = b.number_input("Pixel Y", 0, h-1, 0) if h>1 else 0
+        c.caption("Intensity maps and isolated RGB channels.")
+    elif task=="Custom Grayscale":
+        st.caption("Weighted RGB luminance: 0.299R + 0.587G + 0.114B.")
+    elif task=="Arithmetic Operations":
+        p["operation"] = a.selectbox("Operation", ["Add","Subtract","Multiply","Divide"])
+        if p["operation"] in ("Add","Subtract"):
+            p["constant"] = b.slider("Constant", 0,255,50)
         else:
-            with st.expander("شرح كل سطر بالعربي", expanded=view == "Explanation only"):
-                for item in entries:
-                    st.caption(f'Line {item["line"]}')
-                    st.code(item["source"], language="python")
-                    st.write(item["explanation"])
-    if show_output and run_result:
-        executed_cell = run_result["nb"].cells[idx]
-        render_outputs(executed_cell.get("outputs", []))
-    code_index += 1
-    st.divider()
-st.sidebar.download_button("Original notebook (.ipynb)", raw, file_name=filename,
-                           mime="application/x-ipynb+json")
+            p["constant"] = b.slider("Factor",0.1,5.0,1.8 if p["operation"]=="Multiply" else 2.0,0.1)
+    elif task=="Negative / Solarization":
+        p["operation"] = a.selectbox("Operation",["Negative","Solarization","Both"],index=2)
+        p["threshold"] = b.slider("Solarization threshold",0,255,170)
+    elif task=="Selective Color Removal":
+        p["color"] = a.selectbox("Target color",["Yellow","Red","Green","Blue","Cyan","Magenta"])
+        p["high"] = b.slider("High channel threshold",0,255,180)
+        p["low"] = c.slider("Low channel threshold",0,255,100)
+        p["xrange"] = st.slider("Horizontal region (%)",0,100,(0,100))
+        p["yrange"] = st.slider("Vertical region (%)",0,100,(0,100))
+        st.caption("Only matching pixels inside this region are filled from their neighbors. The original hidden detail cannot be recovered exactly.")
+    elif task=="Histogram Enhancement":
+        p["operation"] = a.selectbox("Method",["Stretching","Equalization","Both"],index=2)
+        p["brightness"] = b.slider("Brightness adjustment",-100,100,0)
+    elif task=="Noise Reduction + SNR":
+        p["noise"] = a.selectbox("Noise",["Salt & pepper","Gaussian","None"])
+        p["filter"] = b.selectbox("Filter",["Compare all","Mean","Gaussian","Median"])
+        p["seed"] = int(c.number_input("Random seed",0,1000000,42))
+        p["amount"] = a.slider("Salt & pepper (%)",0,40,8)
+        p["sigma"] = b.slider("Gaussian sigma",0,80,20)
+        st.caption("Filters operate on grayscale. SNR is available when noise is generated from the clean reference; an already-noisy upload has no known clean ground truth.")
+    elif task=="Blur & Sharpening":
+        p["passes"] = a.slider("Gaussian blur passes (3×3)",1,4,3)
+        p["operation"] = b.selectbox("Sharpening",["Compare all","Laplacian","Custom kernel","Unsharp masking"])
+        p["strength"] = c.slider("Strength",0.0,3.0,1.0,0.1)
+        st.caption("Grayscale processing. Sharpening cannot fully recover lost image detail.")
+    elif task=="Edge Detection":
+        p["operation"] = a.selectbox("Detector",["Compare all","Sobel","Laplacian","Canny"])
+        p["low"] = b.slider("Canny low threshold",1,500,50)
+        p["high"] = c.slider("Canny high threshold",2,1000,150)
+        p["intermediate"] = st.checkbox("Show intermediate Canny stages")
+    run = st.button("Apply processing", type="primary", use_container_width=True)
+
+# Keep results only for the exact image, task and parameter values.
+signature = (task,hashlib.sha256(img.tobytes()).hexdigest(),img.shape,repr(p))
+if run:
+    st.session_state.pop("processing_result",None)
+    try:
+        with st.spinner("Processing image..."):
+            result = apply(task,img,p)
+        st.session_state.processing_result = (signature,result)
+    except Exception as exc:
+        st.error(f"Processing failed: {exc}")
+entry = st.session_state.get("processing_result")
+st.subheader("Before & After")
+if not entry or entry[0]!=signature:
+    st.image(img,caption="Original",width=min(700,w))
+    st.info("Apply processing to see the result.")
+    st.stop()
+reference, outputs, metrics, hist = entry[1]
+if reference.ndim==2:
+    original_col, gray_col = st.columns(2)
+    original_col.image(img,caption="Original RGB",use_container_width=True)
+    gray_col.image(reference,caption="Working grayscale reference",use_container_width=True)
+def png_bytes(array):
+    buf = io.BytesIO()
+    Image.fromarray(array).save(buf,format="PNG")
+    return buf.getvalue()
+for label,output in outputs.items():
+    with st.container(border=True):
+        left,right = st.columns(2)
+        left.image(reference,caption="Before",use_container_width=True)
+        right.image(output,caption=label,use_container_width=True)
+        right.download_button("Download "+label,png_bytes(output),
+                              file_name=label.lower().replace(" ","_")+".png",mime="image/png",key="download_"+label)
+if metrics:
+    st.subheader("Measurements")
+    st.table([{"Measurement": k,"Value": str(v)} for k,v in metrics.items()])
+if hist:
+    st.subheader("Intensity histograms")
+    functions = notebook_functions(3)
+    fig, axes = plt.subplots(1,1+len(outputs),figsize=(4*(1+len(outputs)),3),squeeze=False)
+    for ax,(name,array) in zip(axes[0],[("Original",img),*outputs.items()]):
+        Y = functions["to_gray"](array)
+        ax.bar(range(256),functions["histogram"](Y),width=1,color="#64748b")
+        ax.set(title=name,xlabel="Intensity",ylabel="Pixel count",xlim=(0,255))
+    fig.tight_layout()
+    st.pyplot(fig)
+    plt.close(fig)
